@@ -66,6 +66,13 @@ h1{font-family:var(--font-brand);font-weight:400;font-size:1.3rem;margin:0;lette
 .mbox .lab{font-size:.72rem;letter-spacing:.2em;text-transform:uppercase;color:var(--magenta);font-weight:700}
 .mbox .name{font-family:var(--font-brand);font-size:clamp(1.7rem,8vw,2.6rem);line-height:1.15;overflow-wrap:anywhere;background:linear-gradient(90deg,var(--crimson),var(--magenta) 60%,#a23cd0);-webkit-background-clip:text;background-clip:text;color:transparent}
 .mbox .row{justify-content:center;margin-top:6px;width:100%}
+.step.save{flex:0 0 auto;color:var(--fg);border:1px solid var(--line);margin-left:4px}
+.step.save:hover{border-color:var(--crimson)}
+.mbox.wide{align-items:stretch;text-align:left;width:min(580px,100%);max-height:calc(100vh - 32px);overflow:auto;gap:10px}
+.mbox.wide h4{margin:6px 0 0;font-family:var(--font-display);font-size:.95rem;color:var(--fg)}
+.mbox.wide textarea{width:100%;min-height:80px;font:13px/1.4 ui-monospace,"Cascadia Mono",Consolas,monospace;border:1px solid var(--line);background:var(--surface-2);color:var(--fg);border-radius:8px;padding:8px;resize:vertical;word-break:break-all}
+.mbox.wide .row{justify-content:flex-start}
+.banner{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:16px}
 @keyframes pop{from{transform:scale(.88)}to{transform:none}}
 main{padding-block:22px 70px}
 h2{font-family:var(--font-display);font-size:1.25rem;margin:0;text-wrap:balance;letter-spacing:.02em}
@@ -221,11 +228,19 @@ label.chk input{width:20px;height:20px;margin-top:1px;accent-color:var(--crimson
       <button class="step" id="tab-input" data-phase="input">1 · Peserta</button>
       <button class="step" id="tab-spin" data-phase="spin">2 · Spin</button>
       <button class="step" id="tab-bracket" data-phase="bracket">3 · Bracket</button>
+      <button class="step save" id="backupBtn" title="Simpan atau muat data turnamen">Simpan</button>
     </nav>
   </div>
 </header>
 
 <main class="wrap">
+  <div id="linkBanner" class="note banner" hidden>
+    <span id="linkBannerText"></span>
+    <div class="row">
+      <button class="btn primary" id="linkLoad">Muat data ini</button>
+      <button class="btn" id="linkIgnore">Abaikan</button>
+    </div>
+  </div>
   <!-- STEP 1 -->
   <section id="p-input" class="stack" hidden>
     <div class="hero">
@@ -337,6 +352,29 @@ label.chk input{width:20px;height:20px;margin-top:1px;accent-color:var(--crimson
   </div>
 </div>
 
+<div class="modal" id="bkModal" hidden role="dialog" aria-modal="true" aria-labelledby="bkTitle">
+  <div class="mbox wide">
+    <div class="sect" style="align-items:center"><h3 id="bkTitle">Simpan &amp; muat data turnamen</h3><button class="x" id="bkClose" aria-label="Tutup">✕</button></div>
+    <p class="small">Data sudah otomatis tersimpan di browser ini. Supaya tetap aman kalau ganti HP, cache terhapus, atau mau buka di perangkat lain, simpan cadangan setelah spin dan setiap selesai satu hari turnamen.</p>
+    <h4>Simpan cadangan</h4>
+    <textarea id="bkCode" readonly aria-label="Kode cadangan"></textarea>
+    <div class="row">
+      <button class="btn primary" id="bkCopyCode">Salin kode</button>
+      <button class="btn" id="bkCopyLink">Salin link</button>
+      <button class="btn" id="bkDownload">Unduh file</button>
+    </div>
+    <p class="small" id="bkMsg">Kode dan link berisi semua data: peserta, grup, bracket, dan pemenang yang sudah diisi. Link bisa dibagikan ke peserta supaya mereka bisa melihat bracket yang sama.</p>
+    <h4>Muat data</h4>
+    <textarea id="bkPaste" placeholder="Tempel kode cadangan atau link di sini" aria-label="Tempel kode cadangan"></textarea>
+    <div class="row">
+      <button class="btn primary" id="bkLoad">Muat kode</button>
+      <label class="btn" for="bkFile" style="display:inline-flex;align-items:center">Pilih file…</label>
+      <input type="file" id="bkFile" accept=".json,application/json" hidden>
+    </div>
+    <p class="small" id="bkLoadMsg">Memuat data akan mengganti data turnamen di perangkat ini.</p>
+  </div>
+</div>
+
 <script>
 (function(){
 const KEY='spin-turnamen-clan-v1';
@@ -377,7 +415,7 @@ function setPhase(ph){
   window.scrollTo({top:0});
 }
 window.addEventListener('hashchange',()=>{const ph=PHASE_OF[location.hash.slice(1)];if(ph&&ph!==S.phase)setPhase(ph);else syncHash()});
-document.querySelectorAll('.step').forEach(b=>b.addEventListener('click',()=>{if(!b.disabled)setPhase(b.dataset.phase)}));
+document.querySelectorAll('.step').forEach(b=>b.addEventListener('click',()=>{if(!b.disabled&&b.dataset.phase)setPhase(b.dataset.phase)}));
 
 function render(){
   const ph=S.phase;
@@ -600,15 +638,31 @@ function renderBracket(){
     return `<div class="bcard">${head}${g.ms.length?`<div class="cols">${cols}</div>`:`<p class="small">Hanya 1 pemain, langsung lolos.</p>`}</div>`;
   }).join('');
   const ml=Math.max(-1,...st.mm.map(m=>m.level));let cols='';
+  const wide=S.mainView===2;
+  if(wide){
+    // extra column: each group's final (= 16 besar), same matches as in the group cards
+    cols+=`<div class="col"><span class="ct">${2*G} besar · final grup</span><div class="cm">${st.groups.map(g=>{
+      if(!g.root.leaf)return matchHTML(g.root,st,'Grup '+LETTERS[g.gi]);
+      const p=P(g.root.uid);
+      return `<div class="match"><div class="mh"><span>Grup ${LETTERS[g.gi]}</span><span>langsung lolos</span></div><button class="slot tbd" tabindex="-1"><i class="dot" style="background:${clanColor(p.clan)}"></i><span class="nm">${esc(p.name)}</span></button></div>`;
+    }).join('')}</div></div>`;
+  }
   for(let l=ml;l>=0;l--){
     cols+=`<div class="col"><span class="ct">${roundName(Math.pow(2,l+1))}</span><div class="cm">${st.mm.filter(m=>m.level===l).map(m=>{
       const t=m.level===ml?('Grup '+groupLabel(m.node.a)+' vs '+groupLabel(m.node.b)):'';return matchHTML(m.node,st,t)}).join('')}</div></div>`;
   }
   const ch=resolve(st.mainRoot);
   cols+=`<div class="col"><span class="ct">Juara</span><div class="cm"><div class="champ"><span class="lab">🏆 Juara</span><span class="name">${ch!=null?esc(P(ch).name):'Belum ada'}</span>${ch!=null?`<span class="small">${esc(clanName(P(ch).clan))}</span>`:''}</div></div></div>`;
-  $('mainBracket').innerHTML=`<h3>Babak utama</h3><p class="small">Mulai babak ini pemain dari clan yang sama sudah boleh bertemu.</p><div class="cols">${cols}</div>`;
+  $('mainBracket').innerHTML=`<div class="sect" style="align-items:center"><h3>Babak utama</h3>
+    <div class="modes" role="group" aria-label="Tampilan babak utama">
+      <button class="mode" data-view="1" aria-pressed="${!wide}">Mulai ${G} besar</button>
+      <button class="mode" data-view="2" aria-pressed="${wide}">Mulai ${2*G} besar</button>
+    </div></div>
+    <p class="small">Mulai ${G} besar, pemain dari clan yang sama sudah boleh bertemu.</p><div class="cols">${cols}</div>`;
 }
 document.addEventListener('click',e=>{
+  const v=e.target.closest('[data-view]');
+  if(v){S.mainView=+v.dataset.view;save();renderBracket();return}
   const b=e.target.closest('.slot[data-m]');if(!b)return;
   const id=b.dataset.m,u=+b.dataset.u;
   if(S.results[id]===u)delete S.results[id];else S.results[id]=u;
@@ -641,6 +695,102 @@ async function copy(text,msgEl){
 }
 $('copyGroupsBtn').addEventListener('click',()=>copy(groupsText(),$('copyMsg1')));
 $('copyBracketBtn').addEventListener('click',()=>copy(bracketText(),$('copyMsg2')));
+
+/* ---------- backup: code, link, file ---------- */
+const SITE_URL='https://pipinpadaloxicopolis.github.io/spin-turnamen-clan/';
+const b64u={
+  enc:bytes=>{let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')},
+  dec:str=>{str=str.replace(/-/g,'+').replace(/_/g,'/');while(str.length%4)str+='=';const s=atob(str);return Uint8Array.from(s,c=>c.charCodeAt(0))}
+};
+function snapshot(){const s=JSON.parse(JSON.stringify(S));return {app:'spin-turnamen-clan',v:1,t:Date.now(),s}}
+async function packState(){
+  const bytes=new TextEncoder().encode(JSON.stringify(snapshot()));
+  if(window.CompressionStream){try{
+    const st=new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+    return 'Z'+b64u.enc(new Uint8Array(await new Response(st).arrayBuffer()));
+  }catch(e){}}
+  return 'J'+b64u.enc(bytes);
+}
+function checkObj(obj){
+  const s=obj&&obj.s;
+  if(!s||!Array.isArray(s.clans)||!Array.isArray(s.parts)||!Array.isArray(s.groups))throw new Error('bad');
+  return obj;
+}
+async function unpackState(text){
+  let code=String(text||'').trim();
+  const m=code.match(/[?&]d=([A-Za-z0-9_-]+)/);if(m)code=m[1];
+  code=code.replace(/\s+/g,'');
+  if(code.startsWith('{'))return checkObj(JSON.parse(code));
+  const kind=code[0],bytes=b64u.dec(code.slice(1));let raw;
+  if(kind==='Z'){const st=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));raw=new Uint8Array(await new Response(st).arrayBuffer())}
+  else if(kind==='J')raw=bytes;else throw new Error('bad');
+  return checkObj(JSON.parse(new TextDecoder().decode(raw)));
+}
+function applySnapshot(obj){
+  S=Object.assign(sampleState(),obj.s);
+  W.rot=0;W.segs=[];W.spinning=false;W.last=-1;
+  save();
+  setPhase(S.order?'bracket':S.parts.length?'spin':'input');
+}
+const fmtTime=t=>{try{return new Date(t).toLocaleString('id-ID',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}catch(e){return ''}};
+let bkCode='';
+async function openBackup(){
+  $('bkModal').hidden=false;$('bkCode').value='Menyiapkan kode…';
+  $('bkLoadMsg').textContent='Memuat data akan mengganti data turnamen di perangkat ini.';
+  bkCode=await packState();$('bkCode').value=bkCode;$('bkClose').focus();
+}
+function closeBackup(){$('bkModal').hidden=true}
+$('backupBtn').addEventListener('click',openBackup);
+$('bkClose').addEventListener('click',closeBackup);
+$('bkModal').addEventListener('click',e=>{if(e.target===$('bkModal'))closeBackup()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('bkModal').hidden)closeBackup()});
+async function copyText(text,okMsg){
+  try{await navigator.clipboard.writeText(text);$('bkMsg').textContent=okMsg}
+  catch(e){$('bkCode').value=text;$('bkCode').select();$('bkMsg').textContent='Tidak bisa menyalin otomatis. Teksnya sudah dipilih di kotak atas, salin manual.'}
+}
+$('bkCopyCode').addEventListener('click',()=>copyText(bkCode,'Kode tersalin. Simpan di catatan, WA, atau Discord.'));
+$('bkCopyLink').addEventListener('click',()=>copyText(SITE_URL+'?d='+bkCode+'#bracket','Link tersalin. Siapa pun yang membuka link ini bisa memuat bracket yang sama.'));
+$('bkDownload').addEventListener('click',()=>{
+  try{
+    const blob=new Blob([JSON.stringify(snapshot(),null,1)],{type:'application/json'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+    const d=new Date(),p=n=>String(n).padStart(2,'0');
+    a.download=`turnamen-${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.json`;
+    document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+    $('bkMsg').textContent='File sedang diunduh. Kalau tidak muncul, pakai Salin kode.';
+  }catch(e){$('bkMsg').textContent='Unduhan tidak bisa di sini. Pakai Salin kode.'}
+});
+let loadArm=null,pendingLoad=null;
+function armLoad(obj){
+  pendingLoad=obj;const b=$('bkLoad');
+  b.textContent='Ganti data sekarang? Ketuk lagi';
+  $('bkLoadMsg').textContent=`Data cadangan: ${obj.s.parts.length} peserta${obj.t?' · disimpan '+fmtTime(obj.t):''}${obj.s.order?' · bracket sudah dibuat':''}.`;
+  clearTimeout(loadArm);loadArm=setTimeout(()=>{b.textContent='Muat kode';pendingLoad=null;loadArm=null},6000);
+}
+$('bkLoad').addEventListener('click',async()=>{
+  if(pendingLoad){const o=pendingLoad;pendingLoad=null;clearTimeout(loadArm);$('bkLoad').textContent='Muat kode';closeBackup();applySnapshot(o);return}
+  try{armLoad(await unpackState($('bkPaste').value))}
+  catch(e){$('bkLoadMsg').textContent='Kode tidak terbaca. Pastikan kodenya disalin lengkap.'}
+});
+$('bkFile').addEventListener('change',e=>{
+  const f=e.target.files&&e.target.files[0];if(!f)return;
+  const rd=new FileReader();
+  rd.onload=()=>{try{armLoad(checkObj(JSON.parse(rd.result)))}catch(err){$('bkLoadMsg').textContent='File ini bukan cadangan turnamen.'}};
+  rd.readAsText(f);e.target.value='';
+});
+/* data link: ?d=CODE */
+let linkObj=null;
+function clearLinkParam(){try{history.replaceState(null,'',location.pathname+location.hash)}catch(e){}}
+async function checkLink(){
+  let d=null;try{d=new URLSearchParams(location.search).get('d')}catch(e){}
+  if(!d)return;
+  try{linkObj=await unpackState(d)}catch(e){clearLinkParam();return}
+  if(!S.parts.length){applySnapshot(linkObj);clearLinkParam();return}
+  $('linkBannerText').textContent=`Link ini berisi data turnamen (${linkObj.s.parts.length} peserta${linkObj.t?', disimpan '+fmtTime(linkObj.t):''}). Muat data ini? Data turnamen di perangkat ini akan diganti.`;
+  $('linkBanner').hidden=false;
+}
+$('linkLoad').addEventListener('click',()=>{$('linkBanner').hidden=true;clearLinkParam();if(linkObj)applySnapshot(linkObj)});
+$('linkIgnore').addEventListener('click',()=>{$('linkBanner').hidden=true;clearLinkParam()});
 
 /* ---------- free spin mode (like Wheel of Names) ---------- */
 const FKEY='spin-bebas-v1';
@@ -747,7 +897,7 @@ $('clearHistBtn').addEventListener('click',e=>{
 window.addEventListener('resize',()=>{if(S.phase==='bebas')drawFree()});
 
 {const ph=PHASE_OF[location.hash.slice(1)];if(ph&&allowed(ph))S.phase=ph;if(!allowed(S.phase))S.phase='input'}
-render();syncHash();
+render();syncHash();checkLink();
 })();
 </script>
 </body>
