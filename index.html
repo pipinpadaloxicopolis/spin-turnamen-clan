@@ -301,7 +301,18 @@ function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor
 const nextPow2=n=>{let p=1;while(p<n)p*=2;return p};
 
 /* ---------- navigation ---------- */
-function setPhase(ph){S.phase=ph;save();render();window.scrollTo({top:0})}
+/* each step has its own link: #peserta, #spin, #bracket */
+const HASH={input:'peserta',spin:'spin',bracket:'bracket'};
+const PHASE_OF={peserta:'input',spin:'spin',bracket:'bracket'};
+const allowed=ph=>ph==='input'||(ph==='spin'&&S.parts.length>0)||(ph==='bracket'&&!!S.order);
+function syncHash(){const h='#'+HASH[S.phase];if(location.hash!==h)history.replaceState(null,'',h)}
+function setPhase(ph){
+  if(!allowed(ph))ph='input';
+  const changed=S.phase!==ph;S.phase=ph;save();render();
+  const h='#'+HASH[ph];if(location.hash!==h){if(changed)location.hash=HASH[ph];else syncHash()}
+  window.scrollTo({top:0});
+}
+window.addEventListener('hashchange',()=>{const ph=PHASE_OF[location.hash.slice(1)];if(ph&&ph!==S.phase)setPhase(ph);else syncHash()});
 document.querySelectorAll('.step').forEach(b=>b.addEventListener('click',()=>{if(!b.disabled)setPhase(b.dataset.phase)}));
 
 function render(){
@@ -564,7 +575,8 @@ async function copy(text,msgEl){
 $('copyGroupsBtn').addEventListener('click',()=>copy(groupsText(),$('copyMsg1')));
 $('copyBracketBtn').addEventListener('click',()=>copy(bracketText(),$('copyMsg2')));
 
-render();
+{const ph=PHASE_OF[location.hash.slice(1)];if(ph&&allowed(ph))S.phase=ph;if(!allowed(S.phase))S.phase='input'}
+render();syncHash();
 })();
 </script>
 </body>
